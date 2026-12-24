@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>AR Vision - Riyadh Edition</title>
+
+  <!-- مكتبة A-Frame لبيئة الـ VR 360 -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <!-- مكتبة MediaPipe لتتبع اليد -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #fff;
+    }
+
+    /* خلفية الكاميرا */
+    #cameraFeed {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 1;
+      transition: transform 0.2s ease;
+    }
+    #cameraFeed.mirrored {
+      transform: scaleX(-1);
+    }
+
+    /* خلفية VR 360 درجة */
+    #vrContainer {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      display: none;
+      pointer-events: auto;
+    }
+    #vrContainer.active {
+      display: block;
+    }
+
+    /* الشريط العلوي */
+    .top-bar {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 500;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+    .status-pill, .top-actions button {
+      pointer-events: auto;
+      background: rgba(20, 20, 25, 0.55);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #fff;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .top-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      padding: 0 !important;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    /* قائمة الإعدادات السريعة */
+    #settingsPanel {
+      position: fixed;
+      top: 60px;
+      left: 12px;
+      right: 12px;
+      z-index: 600;
+      background: rgba(18, 18, 24, 0.72);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 22px;
+      padding: 12px;
+      display: none;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+    #settingsPanel.open {
+      display: flex;
+    }
+    .ctrl-btn {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff;
+      border-radius: 999px;
+      padding: 8px 13px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ctrl-btn.active {
+      background: rgba(10, 132, 255, 0.85);
+      border-color: rgba(255, 255, 255, 0.5);
+    }
+
+    /* مساحة الواجهة العائمة (تنربط بالحركة عند التثبيت) */
+    #arViewport {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      perspective: 1000px;
+    }
+
+    #spatialAnchor {
+      pointer-events: auto;
+      transition: transform 0.08s linear;
+      will-change: transform;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* شبكة الأيقونات الزجاجية */
+    .glass-dock {
+      background: rgba(22, 22, 30, 0.45);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 36px;
+      padding: 18px 20px;
+      display: grid;
+      grid-template-columns: repeat(4, 68px);
+      gap: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+
+    .app-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    .app-item.hovered .app-icon {
+      transform: scale(1.14);
+      border-color: rgba(255, 255, 255, 0.9);
+      box-shadow: 0 0 18px rgba(255, 255, 255, 0.45);
+    }
+    .app-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      transition: all 0.15s ease;
+    }
+    .app-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+    }
+
+    /* نافذة التطبيقات داخل النظارة (خاصة اليوتيوب) */
+    #appModal {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) scale(0.95);
+      z-index: 400;
+      width: min(92vw, 420px);
+      background: rgba(18, 18, 26, 0.82);
+      backdrop-filter: blur(26px);
+      -webkit-backdrop-filter: blur(26px);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 28px;
+      padding: 18px;
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.65);
+    }
+    #appModal.open {
+      display: flex;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .modal-body {
+      width: 100%;
+      min-height: 110px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-align: center;
+    }
+    .yt-frame {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border: none;
+      border-radius: 16px;
+      background: #000;
+    }
+    .modal-btn {
+      background: #0a84ff;
+      color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 9px 20px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .modal-btn.close-btn {
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    /* المؤشر الدائري لليد - دائماً فوق كل شيء بدون أي خطوط */
+    #handCursor {
+      position: fixed;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 2.5px solid #ffffff;
+      background: rgba(255, 255, 255, 0.15); /* أبيض شفاف بالوضع العادي */
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 9999; /* فوق الأيقونات والنوافذ دائماً */
+      display: none;
+      transition: background 0.1s ease, width 0.1s ease, height 0.1s ease;
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.55);
+    }
+    #handCursor.pinching {
+      width: 28px;
+      height: 28px;
+      background: rgba(130, 130, 140, 0.72); /* رمادي عند النقر */
+      border-color: #e5e5ea;
+      box-shadow: 0 0 16px rgba(180, 180, 190, 0.8);
+    }
+
+    /* شاشة تقسيم VR (عينين) */
+    body.split-mode #arViewport {
+      transform: scale(0.92);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- الكاميرا الحية -->
+  <video id="cameraFeed" class="mirrored" autoplay playsinline muted></video>
+
+  <!-- مشهد VR 360 درجة (A-Frame) -->
+  <div id="vrContainer">
+    <a-scene embedded vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+      <!-- كرة 360 درجة بخلفية بانورامية ليلية/فضائية هادئة -->
+      <a-sky id="vrSky" color="#0d1326"
+             src="https://upload.wikimedia.org/wikipedia/commons/thumb/8/87/Night_sky_360.jpg/1280px-Night_sky_360.jpg"
+             rotation="0 -90 0"></a-sky>
+      <a-entity camera look-controls="magicWindowTrackingEnabled: true; touchEnabled: true;"></a-entity>
+    </a-scene>
+  </div>
+
+  <!-- الشريط العلوي -->
+  <div class="top-bar">
+    <div class="status-pill" id="statusText">جاهز — المس السبابة بالإبهام للضغط</div>
+    <div class="top-actions">
+      <button class="icon-btn" id="toggleSettings" title="الإعدادات">⚙️</button>
+    </div>
+  </div>
+
+  <!-- لوحة الإعدادات -->
+  <div id="settingsPanel">
+    <button class="ctrl-btn" id="btnVR">وضع VR 360°</button>
+    <button class="ctrl-btn" id="btnAnchor">تثبيت المكان</button>
+    <button class="ctrl-btn" id="btnFlipCam">الكاميرا الخلفية</button>
+    <button class="ctrl-btn active" id="btnMirror">عكس يمين/يسار</button>
+    <button class="ctrl-btn" id="btnScaleSmall">بعد 5م</button>
+    <button class="ctrl-btn active" id="btnScaleMed">بعد 4م</button>
+    <button class="ctrl-btn" id="btnScaleLarge">بعد 3م</button>
+  </div>
+
+  <!-- واجهة التطبيقات العائمة -->
+  <div id="arViewport">
+    <div id="spatialAnchor">
+      <div class="glass-dock" id="appGrid">
+        <div class="app-item" data-app="youtube">
+          <div class="app-icon" style="background: rgba(255,0,0,0.35);">▶️</div>
+          <div class="app-label">يوتيوب</div>
+        </div>
+        <div class="app-item" data-app="chrome">
+          <div class="app-icon">🌐</div>
+          <div class="app-label">المتصفح</div>
+        </div>
+        <div class="app-item" data-app="maps">
+          <div class="app-icon">🗺️</div>
+          <div class="app-label">الخرائط</div>
+        </div>
+        <div class="app-item" data-app="clock">
+          <div class="app-icon">⏰</div>
+          <div class="app-label">الساعة</div>
+        </div>
+        <div class="app-item" data-app="weather">
+          <div class="app-icon">☁️</div>
+          <div class="app-label">الطقس</div>
+        </div>
+        <div class="app-item" data-app="notes">
+          <div class="app-icon">📝</div>
+          <div class="app-label">الملاحظات</div>
+        </div>
+        <div class="app-item" data-app="vr">
+          <div class="app-icon">🥽</div>
+          <div class="app-label">VR 360</div>
+        </div>
+        <div class="app-item" data-app="settings">
+          <div class="app-icon">⚙️</div>
+          <div class="app-label">الإعدادات</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- نافذة التطبيقات داخل النظارة -->
+  <div id="appModal">
+    <div class="modal-header">
+      <div class="modal-title" id="modalTitle">التطبيق</div>
+      <button class="modal-btn close-btn" id="closeModal">إغلاق</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+
+  <!-- المؤشر الدائري فقط (بدون أي خطوط على اليد) -->
+  <div id="handCursor"></div>
+
+  <script>
+    const videoEl = document.getElementById('cameraFeed');
+    const handCursor = document.getElementById('handCursor');
+    const statusText = document.getElementById('statusText');
+    const settingsPanel = document.getElementById('settingsPanel');
+    const vrContainer = document.getElementById('vrContainer');
+    const spatialAnchor = document.getElementById('spatialAnchor');
+    const appModal = document.getElementById('appModal');
+    const modalTitle = document.getElementById('modalTitle');
+    const modalBody = document.getElementById('modalBody');
+
+    let usingFrontCam = true;
+    let isMirrored = true;
+    let isVRMode = false;
+    let isAnchored = false;
+    let currentScale = 1;
+    let baseBeta = null;
+    let baseGamma = null;
+    let wasPinching = false;
+    let activeStream = null;
+
+    // تشغيل الكاميرا
+    async function startCamera() {
+      if (activeStream) {
+        activeStream.getTracks().forEach(t => t.stop());
+      }
+      try {
+        activeStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: usingFrontCam ? 'user' : 'environment',
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+        videoEl.srcObject = activeStream;
+        videoEl.classList.toggle('mirrored', isMirrored && usingFrontCam);
+      } catch (err) {
+        statusText.textContent = 'تأكد من السماح للكاميرا';
+      }
+    }
+
+    // أزرار التحكم
+    document.getElementById('toggleSettings').onclick = () => {
+      settingsPanel.classList.toggle('open');
+    };
+
+    document.getElementById('btnFlipCam').onclick = function() {
+      usingFrontCam = !usingFrontCam;
+      this.textContent = usingFrontCam ? 'الكاميرا الخلفية' : 'الكاميرا الأمامية';
+      startCamera();
+    };
+
+    document.getElementById('btnMirror').onclick = function() {
+      isMirrored = !isMirrored;
+      this.classList.toggle('active', isMirrored);
+      videoEl.classList.toggle('mirrored', isMirrored && usingFrontCam);
+    };
+
+    document.getElementById('btnVR').onclick = function() {
+      isVRMode = !isVRMode;
+      this.classList.toggle('active', isVRMode);
+      vrContainer.classList.toggle('active', isVRMode);
+      statusText.textContent = isVRMode ? 'تم تفعيل وضع VR 360°' : 'تم الرجوع للكاميرا AR';
+    };
+
+    // تثبيت المكان باستخدام مستشعرات الجوال
+    document.getElementById('btnAnchor').onclick = async function() {
+      if (!isAnchored) {
+        if (typeof DeviceOrientationEvent !== 'undefined' &&
+            typeof DeviceOrientationEvent.requestPermission === 'function') {
+          try {
+            const res = await DeviceOrientationEvent.requestPermission();
+            if (res !== 'granted') {
+              statusText.textContent = 'تم رفض إذن الحركة';
+              return;
+            }
+          } catch (e) {
+            statusText.textContent = 'تعذر طلب إذن الحركة';
+            return;
+          }
+        }
+        isAnchored = true;
+        baseBeta = null;
+        baseGamma = null;
+        this.classList.add('active');
+        statusText.textContent = 'الأيقونات مثبّتة في مكانها';
+      } else {
+        isAnchored = false;
+        spatialAnchor.style.transform = `scale(${currentScale})`;
+        this.classList.remove('active');
+        statusText.textContent = 'تم إلغاء تثبيت المكان';
+      }
+    };
+
+    window.addEventListener('deviceorientation', (e) => {
+      if (!isAnchored || e.beta === null || e.gamma === null) return;
+      if (baseBeta === null) baseBeta = e.beta;
+      if (baseGamma === null) baseGamma = e.gamma;
+
+      const deltaX = (baseGamma - e.gamma) * 9;
+      const deltaY = (baseBeta - e.beta) * 9;
+      spatialAnchor.style.transform = `translate3d(${deltaX}px, ${deltaY}px, 0) scale(${currentScale})`;
+    });
+
+    // أزرار البعد (الحجم)
+    function setScale(s, btnId) {
+      currentScale = s;
+      ['btnScaleSmall', 'btnScaleMed', 'btnScaleLarge'].forEach(id => {
+        document.getElementById(id).classList.toggle('active', id === btnId);
+      });
+      if (!isAnchored) {
+        spatialAnchor.style.transform = `scale(${currentScale})`;
+      }
+    }
+    document.getElementById('btnScaleSmall').onclick = () => setScale(0.82, 'btnScaleSmall');
+    document.getElementById('btnScaleMed').onclick   = () => setScale(1.0,  'btnScaleMed');
+    document.getElementById('btnScaleLarge').onclick = () => setScale(1.18, 'btnScaleLarge');
+
+    // فتح التطبيقات داخل النظارة
+    function openApp(appKey) {
+      modalBody.innerHTML = '';
+      if (appKey === 'youtube') {
+        modalTitle.textContent = 'يوتيوب (داخل النظارة)';
+        modalBody.innerHTML = `
+          <iframe class="yt-frame"
+            src="https://www.youtube.com/embed/jfKfPfyJRdk?autoplay=1&playsinline=1"
+            allow="autoplay; encrypted-media; picture-in-picture"
+            allowfullscreen></iframe>
+          <a href="https://m.youtube.com" target="_blank" style="color:#5ac8fa;font-size:12px;">فتح موقع يوتيوب الكامل</a>
+        `;
+      } else if (appKey === 'clock') {
+        modalTitle.textContent = 'الساعة';
+        const now = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        modalBody.innerHTML = `<div style="font-size:32px;font-weight:700;">${now}</div>`;
+      } else if (appKey === 'weather') {
+        modalTitle.textContent = 'الطقس - الرياض';
+        modalBody.innerHTML = `<div style="font-size:20px;">☀️ صافي — 24°C</div>`;
+      } else if (appKey === 'maps') {
+        modalTitle.textContent = 'الخرائط';
+        modalBody.innerHTML = `<a class="modal-btn" href="https://maps.google.com/?q=Riyadh" target="_blank">فتح خرائط قوقل</a>`;
+      } else if (appKey === 'chrome') {
+        modalTitle.textContent = 'المتصفح';
+        modalBody.innerHTML = `<a class="modal-btn" href="https://www.google.com" target="_blank">فتح Google</a>`;
+      } else if (appKey === 'notes') {
+        modalTitle.textContent = 'الملاحظات';
+        modalBody.innerHTML = `<textarea style="width:100%;height:90px;border-radius:12px;border:none;padding:10px;background:rgba(255,255,255,0.12);color:#fff;" placeholder="اكتب ملاحظتك هنا..."></textarea>`;
+      } else if (appKey === 'vr') {
+        document.getElementById('btnVR').click();
+        return;
+      } else if (appKey === 'settings') {
+        settingsPanel.classList.toggle('open');
+        return;
+      }
+      appModal.classList.add('open');
+    }
+
+    document.getElementById('closeModal').onclick = () => {
+      appModal.classList.remove('open');
+      modalBody.innerHTML = ''; // لإيقاف صوت اليوتيوب عند الإغلاق
+    };
+
+    document.querySelectorAll('.app-item').forEach(el => {
+      el.addEventListener('click', () => openApp(el.dataset.app));
+    });
+
+    // تتبع اليد بـ MediaPipe (مؤشر دائري فقط بدون خطوط)
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.6
+    });
+
+    hands.onResults((results) => {
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+        handCursor.style.display = 'none';
+        document.querySelectorAll('.app-item').forEach(el => el.classList.remove('hovered'));
+        wasPinching = false;
+        return;
+      }
+
+      const lm = results.multiHandLandmarks[0];
+      const indexTip = lm[8];  // السبابة
+      const thumbTip = lm[4];  // الإبهام
+
+      // حساب موقع المؤشر على الشاشة
+      let xNorm = indexTip.x;
+      if (isMirrored && usingFrontCam) xNorm = 1 - xNorm;
+      const cx = xNorm * window.innerWidth;
+      const cy = indexTip.y * window.innerHeight;
+
+      handCursor.style.display = 'block';
+      handCursor.style.left = `${cx}px`;
+      handCursor.style.top = `${cy}px`;
+
+      // حساب مسافة القرص (Pinch)
+      const dx = indexTip.x - thumbTip.x;
+      const dy = indexTip.y - thumbTip.y;
+      const dist = Math.hypot(dx, dy);
+      const isPinching = dist < 0.055;
+
+      // تغيير لون الدائرة: أبيض شفاف بالوضع العادي، رمادي عند النقر
+      handCursor.classList.toggle('pinching', isPinching);
+
+      // فحص الأيقونة أو الزر أسفل المؤشر
+      const target = document.elementFromPoint(cx, cy);
+      const appItem = target ? target.closest('.app-item') : null;
+
+      document.querySelectorAll('.app-item').forEach(el => {
+        el.classList.toggle('hovered', el === appItem);
+      });
+
+      if (isPinching && !wasPinching) {
+        if (appItem) {
+          openApp(appItem.dataset.app);
+        } else if (target && (target.tagName === 'BUTTON' || target.closest('button'))) {
+          (target.tagName === 'BUTTON' ? target : target.closest('button')).click();
+        }
+      }
+      wasPinching = isPinching;
+    });
+
+    // ربط الكاميرا بـ MediaPipe
+    const mpCamera = new Camera(videoEl, {
+      onFrame: async () => {
+        if (videoEl.readyState >= 2) {
+          await hands.send({ image: videoEl });
+        }
+      },
+      width: 640,
+      height: 480
+    });
+
+    startCamera().then(() => mpCamera.start());
+  </script>
+</body>
+</html>
